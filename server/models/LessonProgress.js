@@ -33,6 +33,10 @@ const lessonProgressSchema = new mongoose.Schema({
     completedAt: {
         type: Date,
         default: Date.now
+    },
+    // The user's own calendar day, like '2026-12-03', used for streaks and the weekly chart
+    localDate: {
+        type: String
     }
 });
 

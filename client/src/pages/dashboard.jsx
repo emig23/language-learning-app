@@ -11,37 +11,13 @@ const DIFFICULTY_COLOR = {
   advanced:     'var(--accent-secondary)',
 };
 
-const DIFFICULTY_ORDER = ['beginner', 'intermediate', 'advanced'];
-
-function buildLessons(sentences, completedMap) {
-  const grouped = {};
-  sentences.forEach(s => {
-    if (!grouped[s.difficulty]) grouped[s.difficulty] = [];
-    grouped[s.difficulty].push(s);
-  });
-
-  const lessons = [];
-  let id = 1;
-
-  DIFFICULTY_ORDER.forEach(diff => {
-    const pool = grouped[diff] || [];
-    for (let i = 0; i < pool.length; i += 5) {
-      const chunk = pool.slice(i, i + 5);
-      if (chunk.length === 0) continue;
-      const lessonNum = Math.floor(i / 5) + 1;
-      const lessonId = String(id++);
-      const completed = completedMap[lessonId];
-      lessons.push({
-        id: lessonId,
-        title: `${diff.charAt(0).toUpperCase() + diff.slice(1)} - Lesson ${lessonNum}`,
-        difficulty: diff,
-        sentences: chunk,
-        sentenceCount: chunk.length,
-        progress: completed ? 100 : 0,
-        locked: false,
-      });
-    }
-  });
+// Lessons come from the server already split and named, like 'beginner-1'
+function buildLessons(lessonList, completedMap) {
+  const lessons = lessonList.map(lesson => ({
+    ...lesson,
+    progress: completedMap[lesson.id] ? 100 : 0,
+    locked: false,
+  }));
 
   const beginnerDone = lessons.filter(l => l.difficulty === 'beginner').every(l => l.progress === 100);
   const intermediateDone = lessons.filter(l => l.difficulty === 'intermediate').every(l => l.progress === 100);
@@ -90,7 +66,7 @@ function LoadingSpinner({ message }) {
 export default function Dashboard() {
   const { user, token } = useAuth();
   const navigate = useNavigate();
-  const [sentences, setSentences] = useState([]);
+  const [lessonList, setLessonList] = useState([]);
   const [completedMap, setCompletedMap] = useState({});
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -100,8 +76,8 @@ export default function Dashboard() {
 
     const fetchAll = async () => {
       try {
-        const [sentRes, progRes, statsRes] = await Promise.all([
-          fetch(`${API_URL}/api/sentences?language=${user.language}`, {
+        const [lessonRes, progRes, statsRes] = await Promise.all([
+          fetch(`${API_URL}/api/lessons?language=${user.language}`, {
             headers: { Authorization: `Bearer ${token}` }
           }),
           fetch(`${API_URL}/progress?language=${user.language}`, {
@@ -112,11 +88,11 @@ export default function Dashboard() {
           })
         ]);
 
-        const sentData = await sentRes.json();
+        const lessonData = await lessonRes.json();
         const progData = await progRes.json();
         const statsData = await statsRes.json();
 
-        setSentences(sentData.sentences || []);
+        setLessonList(lessonData.lessons || []);
         setCompletedMap(progData.completedLessons || {});
         setStats(statsData);
       } catch (err) {
@@ -129,7 +105,8 @@ export default function Dashboard() {
     fetchAll();
   }, [token, user?.language]);
 
-  const lessons = useMemo(() => buildLessons(sentences, completedMap), [sentences, completedMap]);
+  const lessons = useMemo(() => buildLessons(lessonList, completedMap), [lessonList, completedMap]);
+  const sentenceTotal = lessons.reduce((sum, l) => sum + l.sentenceCount, 0);
 
   const completedLessons = lessons.filter(l => l.progress === 100).length;
   const inProgress = lessons.filter(l => l.progress > 0 && l.progress < 100).length;
@@ -204,14 +181,14 @@ export default function Dashboard() {
         <div className={styles.colLeft}>
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle}>Lessons</h2>
-            <span className={styles.lessonCount}>{lessons.length} total · {sentences.length} sentences</span>
+            <span className={styles.lessonCount}>{lessons.length} total · {sentenceTotal} sentences</span>
           </div>
           <div className={styles.lessonList}>
             {lessons.map((lesson, i) => (
               <button
                 key={lesson.id}
                 className={`${styles.lessonCard} ${lesson.locked ? styles.locked : ''}`}
-                onClick={() => !lesson.locked && navigate(`/lesson/${lesson.id}`, { state: { sentences: lesson.sentences } })}
+                onClick={() => !lesson.locked && navigate(`/lesson/${lesson.id}`)}
                 disabled={lesson.locked}
               >
                 <div className={styles.lessonIndex}>

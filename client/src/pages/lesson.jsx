@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/authContext';
 import styles from '../styles/lesson.module.css';
 
@@ -22,6 +22,9 @@ function shuffle(arr) {
 }
 
 function buildExercises(sentences, words) {
+  // No sentences means the lesson wasn't found, so don't make a word-only lesson
+  if (sentences.length === 0) return [];
+
   const exercises = [];
 
   sentences.forEach(s => {
@@ -247,23 +250,28 @@ function LoadingSpinner({ message }) {
 export default function Lesson() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const { user, token } = useAuth();
 
-  const sentences = location.state?.sentences || [];
+  const [sentences, setSentences] = useState([]);
   const [words, setWords] = useState([]);
   const [wordsLoaded, setWordsLoaded] = useState(false);
 
+  // Loads this lesson by its id, so links and refreshes work too
   useEffect(() => {
     if (!token || !user?.language) { setWordsLoaded(true); return; }
 
-    fetch(`${API_URL}/api/words?language=${user.language}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then(res => res.json())
-      .then(data => { setWords(data.words || []); setWordsLoaded(true); })
-      .catch(err => { console.error('Failed to load words:', err); setWordsLoaded(true); });
-  }, [token, user?.language]);
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([
+      fetch(`${API_URL}/api/lessons/${id}?language=${user.language}`, { headers }).then(res => res.json()),
+      fetch(`${API_URL}/api/words?language=${user.language}`, { headers }).then(res => res.json())
+    ])
+      .then(([lessonData, wordData]) => {
+        setSentences(lessonData.lesson?.sentences || []);
+        setWords(wordData.words || []);
+        setWordsLoaded(true);
+      })
+      .catch(err => { console.error('Failed to load lesson:', err); setWordsLoaded(true); });
+  }, [id, token, user?.language]);
 
   const exercises = useMemo(() => {
     if (!wordsLoaded) return [];

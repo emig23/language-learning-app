@@ -24,7 +24,12 @@ const SentenceSchema = new mongoose.Schema({
 
     wordsUsed: [{
         type: String
-    }]
+    }],
+
+    // Position in the data file, keeps lessons in the same order after re-seeding
+    order: {
+        type: Number
+    }
 });
 
 module.exports = mongoose.model('Sentences', SentenceSchema);

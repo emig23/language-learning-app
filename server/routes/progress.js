@@ -4,17 +4,61 @@ const LessonProgress = require('../models/LessonProgress');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
 
+// A lesson counts as complete at 70% or more
+const PASS_MARK = 0.7;
+
+function hasPassed(attempt) {
+    return attempt.score / attempt.totalQuestions >= PASS_MARK;
+}
+
+// Calendar day as 'YYYY-MM-DD'. Uses the day sent by the browser when valid,
+// so streaks follow the user's clock instead of the server's
+function toDay(value) {
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    return new Date().toISOString().slice(0, 10);
+}
+
+function addDays(day, amount) {
+    const date = new Date(`${day}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + amount);
+    return date.toISOString().slice(0, 10);
+}
+
+function dayOf(date) {
+    return date ? new Date(date).toISOString().slice(0, 10) : null;
+}
+
+// Highest-scoring attempt for each lesson
+function bestAttempts(attempts) {
+    const best = {};
+    attempts.forEach(a => {
+        const key = `${a.language}-${a.lessonId}`;
+        if (!best[key] || a.score > best[key].score) best[key] = a;
+    });
+    return Object.values(best);
+}
+
 // Save lesson completion
 router.post('/complete', authMiddleware, async (req, res) => {
     try {
-        const { lessonId, language, score, totalQuestions } = req.body;
+        const { lessonId, language, score, totalQuestions, localDate } = req.body;
 
         if (!lessonId || !language || score === undefined || !totalQuestions) {
             return res.status(400).json({ error: 'Missing required fields' });
         }
 
-        const points = score * 10;
+        if (!Number.isInteger(score) || !Number.isInteger(totalQuestions) || score < 0 || score > totalQuestions) {
+            return res.status(400).json({ error: 'Invalid score' });
+        }
+
+        const today = toDay(localDate);
+        const previous = await LessonProgress.find({ userId: req.user._id, language, lessonId });
+        const bestBefore = previous.reduce((best, p) => Math.max(best, p.score), 0);
+
+        // Replays only earn points for beating your best score
+        const points = Math.max(0, score - bestBefore) * 10;
         const perfect = score === totalQuestions;
+        const passed = hasPassed({ score, totalQuestions });
 
         const progress = new LessonProgress({
             userId: req.user._id,
@@ -24,14 +68,14 @@ router.post('/complete', authMiddleware, async (req, res) => {
             totalQuestions,
             points,
             perfect,
-            completedAt: new Date()
+            completedAt: new Date(),
+            localDate: today
         });
         await progress.save();
 
         // Update user stats
-        const today = new Date().toDateString();
-        const lastActive = req.user.lastActiveDate ? new Date(req.user.lastActiveDate).toDateString() : null;
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
+        const lastActive = dayOf(req.user.lastActiveDate);
+        const yesterday = addDays(today, -1);
 
         let newStreak = req.user.streakCount || 0;
         if (lastActive === today) {
@@ -43,15 +87,17 @@ router.post('/complete', authMiddleware, async (req, res) => {
         }
 
         req.user.streakCount = newStreak;
-        req.user.lastActiveDate = new Date();
+        req.user.lastActiveDate = new Date(`${today}T00:00:00Z`);
         req.user.totalPoints = (req.user.totalPoints || 0) + points;
-        req.user.lessonsCompleted = (req.user.lessonsCompleted || 0) + 1;
+        const allAttempts = await LessonProgress.find({ userId: req.user._id });
+        req.user.lessonsCompleted = bestAttempts(allAttempts).filter(hasPassed).length;
         await req.user.save();
 
         res.json({
             message: 'Progress saved',
             points,
             perfect,
+            passed,
             streak: newStreak,
             totalPoints: req.user.totalPoints
         });
@@ -70,18 +116,16 @@ router.get('/', authMiddleware, async (req, res) => {
 
         const progress = await LessonProgress.find(filter).sort({ completedAt: -1 });
 
-        // Build completed lessons map (best score per lesson)
+        // Build completed lessons map (best score per lesson, passed lessons only)
         const lessonMap = {};
-        progress.forEach(p => {
-            if (!lessonMap[p.lessonId] || p.score > lessonMap[p.lessonId].score) {
-                lessonMap[p.lessonId] = {
-                    lessonId: p.lessonId,
-                    score: p.score,
-                    totalQuestions: p.totalQuestions,
-                    perfect: p.perfect,
-                    completedAt: p.completedAt
-                };
-            }
+        bestAttempts(progress).filter(hasPassed).forEach(p => {
+            lessonMap[p.lessonId] = {
+                lessonId: p.lessonId,
+                score: p.score,
+                totalQuestions: p.totalQuestions,
+                perfect: p.perfect,
+                completedAt: p.completedAt
+            };
         });
 
         res.json({
@@ -98,13 +142,14 @@ router.get('/', authMiddleware, async (req, res) => {
 router.get('/stats', authMiddleware, async (req, res) => {
     try {
         const allProgress = await LessonProgress.find({ userId: req.user._id }).sort({ completedAt: -1 });
+        const today = toDay(req.query.today);
+        const best = bestAttempts(allProgress);
 
-        // Total lessons completed (unique)
-        const uniqueLessons = new Set(allProgress.map(p => `${p.language}-${p.lessonId}`));
-        const lessonsCompleted = uniqueLessons.size;
+        // Total lessons completed (unique, passed)
+        const lessonsCompleted = best.filter(hasPassed).length;
 
-        // Total points
-        const totalPoints = allProgress.reduce((sum, p) => sum + p.points, 0);
+        // Total points (best score per lesson, so replays can't farm points)
+        const totalPoints = best.reduce((sum, p) => sum + p.score * 10, 0);
 
         // Words learned (unique lessons * 5 words approx)
         const wordsLearned = lessonsCompleted * 5;
@@ -119,25 +164,14 @@ router.get('/stats', authMiddleware, async (req, res) => {
             completedAt: p.completedAt
         }));
 
-        // Weekly activity (lessons per day this week)
-        const now = new Date();
-        const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ...
-        const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-        const monday = new Date(now);
-        monday.setHours(0, 0, 0, 0);
-        monday.setDate(monday.getDate() + mondayOffset);
+        // Weekly activity (lessons per day this week, on the user's calendar)
+        const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0=Sun, 1=Mon, ...
+        const monday = addDays(today, dayOfWeek === 0 ? -6 : 1 - dayOfWeek);
 
         const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
         const weeklyActivity = weekDays.map((day, i) => {
-            const dayStart = new Date(monday);
-            dayStart.setDate(dayStart.getDate() + i);
-            const dayEnd = new Date(dayStart);
-            dayEnd.setDate(dayEnd.getDate() + 1);
-
-            const dayLessons = allProgress.filter(p => {
-                const d = new Date(p.completedAt);
-                return d >= dayStart && d < dayEnd;
-            });
+            const date = addDays(monday, i);
+            const dayLessons = allProgress.filter(p => (p.localDate || dayOf(p.completedAt)) === date);
 
             return {
                 day,
@@ -146,8 +180,10 @@ router.get('/stats', authMiddleware, async (req, res) => {
             };
         });
 
-        // Streak
-        const streak = req.user.streakCount || 0;
+        // Streak only counts if the last lesson was today or yesterday
+        const lastActive = dayOf(req.user.lastActiveDate);
+        const streakAlive = lastActive === today || lastActive === addDays(today, -1);
+        const streak = streakAlive ? (req.user.streakCount || 0) : 0;
 
         // Milestones
         const milestones = [

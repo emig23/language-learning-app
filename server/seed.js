@@ -21,8 +21,8 @@ const seed = async() => {
 
     // Sentences
     await SentenceItem.deleteMany({});
-    const spanishS = spanishSentences.map(s => ({...s, language: 'spanish'}));
-    const frenchS = frenchSentences.map(s => ({...s, language: 'french'}));
+    const spanishS = spanishSentences.map((s, i) => ({...s, language: 'spanish', order: i}));
+    const frenchS = frenchSentences.map((s, i) => ({...s, language: 'french', order: i}));
     await SentenceItem.insertMany([...spanishS, ...frenchS]);
     console.log('Seeded sentences successfully');
 
