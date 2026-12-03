@@ -39,7 +39,7 @@ A full-stack language learning web application that teaches Spanish and French t
  
 ### Prerequisites
  
-- Node.js (v18+)
+- Node.js (v20.19+)
 - MongoDB Atlas account (or local MongoDB)
 ### Installation
  
@@ -55,21 +55,20 @@ cd server
 npm install
 ```
  
-3. Create a `.env` file in the `server` directory:
+3. Create your `.env` file from the example, then fill in your MongoDB connection string and a JWT secret:
+```bash
+cp .env.example .env
 ```
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_secret_key
-PORT=3000
-```
+On Windows (PowerShell) use `copy .env.example .env`.
  
 4. Seed the database:
 ```bash
-node seed.js
+npm run seed
 ```
  
 5. Start the backend:
 ```bash
-node app.js
+npm start
 ```
  
 6. Set up the frontend (in a new terminal):
@@ -103,7 +102,7 @@ language-learning-app/
 │   ├── models/              # Mongoose schemas
 │   │   ├── User.js
 │   │   ├── WordVocabItem.js
-│   │   ├── SentenceItem.js  
+│   │   ├── Sentence.js
 │   │   └── LessonProgress.js
 │   ├── routes/
 │   │   ├── auth.js          # Register, login
